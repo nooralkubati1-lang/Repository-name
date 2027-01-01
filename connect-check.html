@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>اختبار الربط مع Supabase</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #f4efec; color: #251f21; font: 1rem/1.8 system-ui, "Segoe UI", Tahoma, sans-serif; }
+    main { max-inline-size: 42rem; margin: clamp(1rem, 6vw, 5rem) auto; padding: 0 1rem; }
+    article { background: #fff; border-radius: 1.25rem; padding: clamp(1.15rem, 5vw, 2.25rem); }
+    h1 { font-size: clamp(1.5rem, 5vw, 2.1rem); line-height: 1.45; margin: 0 0 .4rem; }
+    p { margin: 0; }
+    .intro { color: #585254; }
+    .result { margin-block-start: 1.5rem; padding: 1rem; border-inline-start: .25rem solid #766e70; border-radius: .5rem; background: #f7f5f4; }
+    .result[data-tone="success"] { border-color: #287365; background: #eaf5f1; }
+    .result[data-tone="warning"] { border-color: #916319; background: #fbf5e8; }
+    .result[data-tone="error"] { border-color: #b12635; background: #fcf0f1; }
+    h2 { font-size: 1.125rem; margin: 0 0 .25rem; line-height: 1.6; }
+    bdi { display: block; direction: ltr; text-align: end; font: .85rem/1.5 ui-monospace, monospace; margin-block-start: .65rem; }
+    bdi[hidden] { display: none; }
+  </style>
+</head>
+<body>
+  <main><article>
+    <h1>اختبار الربط مع <span dir="ltr">Supabase</span></h1>
+    <p class="intro">هذا اختبار اتصال كزائرة، من دون تسجيل دخول أو تعديل أي بيانات.</p>
+    <section class="result" id="result" data-state="pending" aria-live="polite" aria-atomic="true">
+      <h2 id="title">جاري فحص الاتصال...</h2>
+      <p id="detail">إذا بقيت الرسالة، افتحي الصفحة من رابط سيرفر المشروع، مو بالنقر على الملف.</p>
+      <bdi id="code" hidden></bdi>
+    </section>
+  </article></main>
+  <script type="module">
+    const result = document.getElementById('result');
+    const title = document.getElementById('title');
+    const detail = document.getElementById('detail');
+    const code = document.getElementById('code');
+
+    function show(state, tone, heading, explanation, diagnostic = '') {
+      result.dataset.state = state;
+      result.dataset.tone = tone;
+      title.textContent = heading;
+      detail.textContent = explanation;
+      code.textContent = diagnostic;
+      code.hidden = !diagnostic;
+    }
+
+    async function check() {
+      const env = import.meta.env;
+      if (location.protocol === 'file:' || !env?.DEV) {
+        show('server', 'error', 'افتحي الصفحة من سيرفر المشروع',
+          'شغّلي المشروع، وافتحي رابط السيرفر اللي يظهر في التيرمنال وأضيفي له اسم الصفحة.', '/connect-check.html');
+        return;
+      }
+
+      let validUrl = false;
+      try { validUrl = new URL(env.VITE_SUPABASE_URL).protocol === 'https:'; } catch { /* Missing or invalid URL. */ }
+      if (!validUrl || !/^sb_publishable_[A-Za-z0-9_-]+$/.test(env.VITE_SUPABASE_PUBLISHABLE_KEY ?? '')) {
+        show('env', 'error', 'إعدادات الربط ناقصة أو غير صحيحة',
+          'تأكدي من رابط المشروع ومفتاح الواجهة في ملف الإعدادات بجانب ملف المشروع، ثم أعيدي تشغيل السيرفر.', '.env.local');
+        return;
+      }
+
+      let supabase;
+      try {
+        const path = '/src/supabaseClient.js';
+        ({ supabase } = await import(/* @vite-ignore */ path));
+        if (!supabase?.auth || typeof supabase.from !== 'function') throw new Error();
+      } catch {
+        show('client', 'error', 'ما قدرنا نفتح ملف الربط',
+          'تأكدي من اسم الملف ومكانه، ومن تثبيت مكتبة الربط في مشروعك.', 'src/supabaseClient.js');
+        return;
+      }
+
+      try {
+        const { data, error } = await supabase.auth.getSession();
+        if (error) throw error;
+        if (data?.session) {
+          show('signed-in', 'warning', 'الاختبار يحتاج نافذة خاصة',
+            'في هالمتصفح فيه تسجيل دخول. افتحي نفس الرابط في نافذة خاصة عشان نختبر كزائرة. ما تحتاجين تسجلين خروج.');
+          return;
+        }
+      } catch {
+        show('session', 'warning', 'ما قدرنا نتأكد من وضع الزائرة',
+          'افتحي نفس الرابط في نافذة خاصة وحاولي مرة ثانية. ما أرسلنا طلب قراءة للجدول.');
+        return;
+      }
+
+      let response;
+      try {
+        // id is a NOT NULL primary key. This GET checks SELECT privileges
+        // without retrieving any rows, even if that privilege is granted.
+        const query = supabase.from('gems').select('id').is('id', null)
+          .abortSignal(AbortSignal.timeout(12000));
+        if (typeof query.retry === 'function') query.retry(false);
+        response = await query;
+      } catch {
+        show('network', 'error', 'ما وصلنا رد من قاعدة البيانات',
+          'تحققي من الإنترنت ورابط المشروع في ملف الإعدادات، ثم حدّثي الصفحة.', '.env.local');
+        return;
+      }
+
+      const { error, status } = response;
+      if ((status === 401 || status === 403) && error?.code === '42501' &&
+          /\bpermission denied for (?:table|relation) (?:public\.)?["']?gems\b/i.test(error.message ?? '')) {
+        show('expected', 'success', 'الربط شغّال',
+          'قاعدة البيانات ردّت ومنعت القراءة من جدول الأحجار بدون تسجيل دخول. هذا المتوقع.', '42501');
+      } else if (!error && status >= 200 && status < 300) {
+        show('guest-accepted', 'warning', 'الربط شغّال، لكن الطلب ما انرفض',
+          'قاعدة البيانات قبلت استعلام الزائرة. الاختبار مصمّم بدون جلب صفوف، فما يثبت إن بيانات الأحجار مكشوفة. راجعي صلاحيات الجدول.');
+      } else if (status === 0) {
+        show('network', 'error', 'ما وصلنا رد من قاعدة البيانات',
+          'تحققي من الإنترنت ورابط المشروع في ملف الإعدادات، ثم حدّثي الصفحة.', '.env.local');
+      } else if (status === 401 || status === 403) {
+        show('credentials', 'error', 'وصل الطلب، لكن إعدادات الربط تحتاج مراجعة',
+          'الرد مو الرفض المتوقع من جدول الأحجار. تأكدي إن رابط المشروع ومفتاح الواجهة من نفس مشروع سوبابيس.', `HTTP ${status}`);
+      } else {
+        const safeCode = /^(?:[0-9A-Z]{5}|PGRST\d{3})$/.test(error?.code ?? '') ? error.code : '';
+        show('backend', 'error', 'وصل الطلب، لكن الرد غير متوقّع',
+          'تأكدي إن جدول الأحجار موجود في نفس المشروع، وأرسلي رمز الخطأ فقط إذا احتجتي مساعدة.', safeCode || (status ? `HTTP ${status}` : ''));
+      }
+    }
+
+    check();
+  </script>
+</body>
+</html>

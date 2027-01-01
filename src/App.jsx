@@ -28,6 +28,7 @@ import necklacesGarnetPhoto from './jewelry-images/necklaces-garnet.webp'
 
 import 'react-datepicker/dist/react-datepicker.css';
 import DateField from './DateField.jsx';
+import AuthDemo from './AuthDemo.jsx';
 
 // اللغة والاتجاهات
 const LanguageContext = createContext(null)
@@ -129,7 +130,7 @@ function AppContent() {
         </div>
       </header>
       {userId === undefined ? <p role="status">{t('checkingAuth')}</p>
-        : userId === null ? <p role="status">{t('signIn')}</p>
+        : userId === null ? <AuthDemo />
         : <GemWorkspace key={userId} userId={userId} />}
     </div>
   )
